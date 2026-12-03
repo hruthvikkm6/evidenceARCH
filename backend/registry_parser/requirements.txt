@@ -1,0 +1,2 @@
+# Member 2 Registry parser. Add these to backend/requirements.txt at integration.
+regipy>=6.5,<7
