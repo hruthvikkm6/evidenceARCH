@@ -100,17 +100,14 @@ def test_full_workflow(client):
     assert client.get(f"/api/v1/cases/{cid}/acquisition-log").json()
     detail=client.get(f"/api/v1/evidence/{item['evidence_id']}").json()
     assert {m["key"] for m in detail["metadata"]}>={"original_filename","file_size","sha256","acquired_at"}
-    parsed=client.post(f"/api/v1/cases/{cid}/parse",params={"evidence_id":item["evidence_id"]}).json()
-    assert parsed["is_demo"] is True and "DEMO" in parsed["records"][0]["validation_status"]
-    assert len(client.get(f"/api/v1/cases/{cid}/records").json())==1
+    parsed=client.post(f"/api/v1/cases/{cid}/parse",params={"evidence_id":item["evidence_id"]})
+    assert parsed.status_code==422
+    assert len(client.get(f"/api/v1/cases/{cid}/records").json())==0
     assert original.read_bytes()==payload
     graph=client.get(f"/api/v1/cases/{cid}/graph").json()
-    assert graph["is_demo"] and len(graph["nodes"])==2 and len(graph["edges"])==1
-    assert graph["edges"][0]["relationship_type"]=="DEMO_PARSE_OUTPUT"
-    assert "not a forensic relationship" in graph["edges"][0]["explanation"]
+    assert graph["is_demo"] and graph["nodes"]==[] and graph["edges"]==[]
     inv=client.post(f"/api/v1/cases/{cid}/investigate",json={"question":"What is in this sample?"}).json()
-    assert inv["is_demo"] and inv["claims"][0]["verification_status"]=="NOT_ESTABLISHED"
-    assert client.get(f"/api/v1/cases/{cid}/verifications").json()
+    assert inv["is_demo"] and inv["claims"]==[]
     assert client.get(f"/api/v1/evidence/{item['evidence_id']}").status_code==200
 
 def test_duplicate_upload_is_deterministic(client):

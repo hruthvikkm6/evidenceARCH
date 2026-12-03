@@ -7,3 +7,4 @@ httpx>=0.27,<1
 pwdlib[argon2]>=0.2,<1
 PyJWT>=2.10,<3
 email-validator>=2.2,<3
+regipy>=6.5,<7
