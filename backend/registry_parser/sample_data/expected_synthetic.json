@@ -1,0 +1,28 @@
+{
+  "scenario_notes": "Synthetic sample hives (sample_data/). Ground truth is defined in tests/fixtures.py; no VM was used.",
+  "expectations": [
+    {"id": "SYN-USB-1", "scenario": "USB", "description": "SanDisk Cruzer Blade first installed",
+     "artifact_type": "USB_STORAGE_DEVICE",
+     "match": {"device_identifier": "4C530001231108116054", "extracted_data.vendor": "SanDisk"},
+     "expected_time": "2026-03-04T10:15:00Z", "time_tolerance_seconds": 60},
+    {"id": "SYN-USB-2", "scenario": "USB", "description": "SanDisk removed",
+     "artifact_type": "USB_STORAGE_DEVICE", "match": {"device_identifier": "4C530001231108116054"},
+     "time_field": "last_removal_utc", "expected_time": "2026-03-06T09:45:00Z", "time_tolerance_seconds": 60},
+    {"id": "SYN-EXEC-1", "scenario": "Execution", "description": "Notepad run from Start menu",
+     "artifact_type": "USERASSIST_ENTRY", "match": {"extracted_data.program__contains": "notepad.exe"},
+     "expected_time": "2026-03-06T09:20:00Z", "time_tolerance_seconds": 60},
+    {"id": "SYN-EXEC-2", "scenario": "Execution", "description": "Notepad in BAM",
+     "artifact_type": "BAM_ENTRY", "match": {"extracted_data.program_path__contains": "notepad.exe"},
+     "expected_time": "2026-03-06T09:20:00Z", "time_tolerance_seconds": 60},
+    {"id": "SYN-EXEC-3", "scenario": "Execution", "description": "calc.exe from cmd.exe (not in UserAssist)",
+     "artifact_type": "USERASSIST_ENTRY", "match": {"extracted_data.program__contains": "calc"},
+     "expect_absent": true},
+    {"id": "SYN-PERSIST-1", "scenario": "Persistence", "description": "updater added to user Run key",
+     "artifact_type": "AUTORUN_ENTRY", "match": {"extracted_data.entry_name": "updater", "extracted_data.scope": "this_user"}},
+    {"id": "SYN-DOC-1", "scenario": "Documents", "description": "budget.xlsx opened last",
+     "artifact_type": "RECENT_DOC", "match": {"extracted_data.file_name": "budget.xlsx"},
+     "expected_time": "2026-03-06T09:35:00Z", "time_tolerance_seconds": 60},
+    {"id": "SYN-SYS-1", "scenario": "System", "description": "Computer name LAB-PC01",
+     "artifact_type": "SYSTEM_INFO", "match": {"extracted_data.computer_name": "LAB-PC01"}}
+  ]
+}

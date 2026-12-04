@@ -13,7 +13,8 @@ registry_parser/
 ├── errors.py        typed errors for missing / invalid / corrupt / unsupported files
 ├── timeutil.py      FILETIME and Unix time conversion (always UTC)
 ├── artifacts/       one parser per artifact (usb, bam, userassist, autoruns, recentdocs, sysinfo)
-├── sample_data/     synthetic hives + expected JSON output for other members
+├── validate_vm.py   compares parser output with a log of known VM actions (Section 2D)
+├── sample_data/     synthetic hives, expected JSON output, example expectations file
 └── tests/           unit tests and the synthetic hive writer
 ```
 
@@ -36,23 +37,34 @@ python -m registry_parser path/to/SYSTEM --case-id my-case --out records.json --
 
 Tests: `python -m pytest registry_parser -q`
 
-## Backend integration (not yet wired)
+## Backend integration
+
+Wired in by Member 1 (upstream commit `bc6202c`, "feat: integrate registry parser"):
+
+- `app/api/routes.py` uses `RegistryParser()` for uploaded files and keeps
+  `DemoParser()` for synthetic demo fixtures (`is_demo`), so the demo button still works.
+- `RegistryParserError` (missing / invalid / corrupt / unsupported hive) returns
+  **HTTP 422**; any other exception still returns 503.
+- `regipy` is in `backend/requirements.txt`.
+- Upload accepts `.dat`, `.hive`, `.bin`, and extensionless files named exactly
+  `SYSTEM`, `SOFTWARE`, `SAM` or `SECURITY` (case-insensitive) if they start with `regf`.
+- `.reg` exports are stored but not parsed (HTTP 415 on parse; the demo `.reg` still uses the demo parser).
+
+Open points for Member 1:
+
+1. **422 message is generic.** The route replaces the parser's message with a fixed
+   text, so the investigator cannot tell "not a hive" from "truncated" or "SAM not
+   supported". Returning `type(exc).__name__` plus the message would help
+   (`HiveNotFoundError` includes the server-side working-copy path, so map that one to a fixed text).
+2. **Hive file names.** An NTUSER hive saved as `NTUSER` (no extension) is rejected at
+   upload; it must keep `.DAT`. `UsrClass.dat` uploads but returns 422 (not a Phase 1
+   hive). Transaction logs (`.LOG1/.LOG2`) are not uploadable or applied (see limitations).
+3. **Parse report.** `RegistryParser.last_report` (hive type, dirty flag, warnings,
+   per-artifact errors) is not stored or shown. Storing it with the evidence file
+   would make warnings visible without opening each record.
 
 `RegistryParser` implements `RegistryParserAdapter` from
-`app/integrations/adapters.py`. To switch the backend from the demo parser,
-Member 1's `app/api/routes.py` needs:
-
-```python
-from registry_parser import RegistryParser
-parser = RegistryParser()   # replaces DemoParser()
-```
-
-and `regipy` added to `backend/requirements.txt`. The route catches every
-exception as HTTP 503 today; mapping `RegistryParserError` subclasses to
-422 (invalid/corrupt/unsupported) would give the investigator a clearer message.
-
-`.reg` text exports (`REGISTRY_EXPORT`) are rejected with `InvalidHiveError`;
-only binary hives are parsed in Phase 1.
+`app/integrations/adapters.py`; its records validate against `EvidenceRecordIn`.
 
 ## Input handling
 
@@ -142,16 +154,39 @@ What each artifact does **not** prove (also stored in every record as
 The unit tests check the parser against synthetic hives whose contents are
 known (`tests/fixtures.py`). That proves the decoding logic, not that real
 Windows writes the data the way the tests assume. Validation against real
-hives from controlled Windows VM scenarios is still to be done:
+hives from controlled Windows VM scenarios uses `validate_vm.py`:
 
-1. Snapshot a clean Windows 10/11 VM.
-2. Perform and log each scenario action with its wall-clock time (UTC), e.g.
-   - Scenario 1: plug in a known USB stick (record serial), open a file from it, remove it.
-   - Scenario 2: run three programs from the Start menu, one from `cmd.exe`; add a Run key entry.
+1. Snapshot a clean Windows 10/11 VM. Note the build (`winver`).
+2. Get a starting expectations file and edit it as you go:
+   `python -I backend/registry_parser/validate_vm.py --template expected.json`
+3. Perform each scenario action and write its UTC time into `expected.json`, e.g.
+   - Scenario 1: plug in a known USB stick (record its serial from Device Manager), open a file on it, remove it.
+   - Scenario 2: run three programs from the Start menu and one from `cmd.exe`
+     (mark that one `"expect_absent": true` for UserAssist); add a Run value.
    - Scenario 3: open documents of three types from Explorer; change the time zone.
-3. Shut down cleanly; copy SYSTEM, SOFTWARE and the user's NTUSER.DAT (with
-   `.LOG1/.LOG2`) from the VM disk.
-4. Run `python -m registry_parser <hive> --report` and compare each record with
-   the action log: present / missing / wrong value / wrong time.
-5. Record results and any parser fixes in a validation table; only then mark
-   confirmed record types as `VALIDATED`.
+4. Shut down cleanly (so the hives are flushed), mount the VM disk read-only and copy
+   `Windows\System32\config\SYSTEM`, `SOFTWARE` and `Users\<user>\NTUSER.DAT`
+   (plus their `.LOG1/.LOG2`, kept for the record) into one folder.
+5. Run the comparison and paste the Markdown tables into the report:
+
+   ```bash
+   python -I backend/registry_parser/validate_vm.py --hives vm_hives/ --expected expected.json \
+       --out validation_results.md --records-out vm_records.json
+   ```
+
+   `--format csv` gives a spreadsheet instead. Exit code 0 means every expectation passed.
+
+6. For each `MISSING`, `TIME_MISMATCH` or `UNEXPECTED` row, decide whether it is a parser
+   bug (fix it, add a unit test) or an artifact limitation (document it above).
+   Only after this mark the confirmed record types as `VALIDATED`.
+
+`sample_data/expected_synthetic.json` is a filled-in example against the synthetic hives:
+
+```bash
+python -I backend/registry_parser/validate_vm.py --hives backend/registry_parser/sample_data \
+    --expected backend/registry_parser/sample_data/expected_synthetic.json
+```
+
+Result codes: `MATCH` (found, time within tolerance), `TIME_MISMATCH`, `NO_TIMESTAMP`
+(found, but the artifact gives no time, e.g. Run entries), `MISSING`,
+`ABSENT_AS_EXPECTED` and `UNEXPECTED` (for `"expect_absent": true` rows).
