@@ -29,13 +29,14 @@ Passwords are Argon2-hashed. Signup returns `409` for duplicate email; login ret
 - `DELETE /evidence/{evidence_id}` — withdraws from active views; original bytes remain stored.
 - `GET /cases/{case_id}/acquisition-log`
 
-Responses include original filename, category, file size, SHA-256, UTC acquisition time, uploaded-by ID, validation status and processing status. Registry files get a working copy; supplementary evidence is not passed to the Registry parser.
+Responses include original filename, category, file size, SHA-256, UTC acquisition time, uploaded-by ID, validation status and processing status. Binary Registry hives get a working copy and can be parsed when their type is supported. `.reg` exports remain uploadable and viewable as preserved originals, but export parsing is not implemented; parse requests return `415`. Extensionless `SYSTEM`, `SOFTWARE`, `SAM`, and `SECURITY` filenames are accepted only when their contents have a Registry hive signature. Phase 1 parsing supports `SYSTEM`, `SOFTWARE`, and `NTUSER`; other hive types return `422` on parse.
 
 Accepted extensions: Registry `.dat`, `.hive`, `.bin`, `.reg`; supplementary `.pdf`, `.docx`, `.txt`, `.csv`, `.json`, `.xml`, `.jpg`, `.jpeg`, `.png`, `.webp`, `.evtx`, `.log`. Maximum upload size is configured by `EVIDENCEARCH_MAX_UPLOAD_BYTES`.
 
 ## Parser, graph, investigation and verification
 
 - `POST /cases/{case_id}/parse?evidence_id=...`
+- Binary hive parse support is limited to `SYSTEM`, `SOFTWARE`, and `NTUSER`. `.reg` exports are preserved but not parsed by the current backend.
 - `GET /cases/{case_id}/records`
 - `GET /cases/{case_id}/graph`
 - `POST /cases/{case_id}/investigate` — `{ "question":"What evidence is available?" }`

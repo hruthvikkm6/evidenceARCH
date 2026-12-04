@@ -11,6 +11,7 @@ from app.db.database import db_session
 
 CHUNK=1024*1024
 REGISTRY_HIVE_EXTENSIONS={".dat",".hive",".bin"}
+EXTENSIONLESS_REGISTRY_HIVES={"system","software","sam","security"}
 REGISTRY_EXPORT_EXTENSIONS={".reg"}
 DOCUMENT_EXTENSIONS={".pdf",".txt",".csv",".json",".xml",".docx"}
 IMAGE_EXTENSIONS={".jpg",".jpeg",".png",".webp"}
@@ -30,11 +31,13 @@ def _check_declared_mime(mime,suffix):
     }
     if mime not in allowed.get(suffix,set()): raise HTTPException(415,"Uploaded content type does not match the selected file category.")
 
-def _validate_content(path,suffix,mime):
+def _validate_content(path,suffix,mime,filename=""):
     _check_declared_mime(mime,suffix)
     with path.open("rb") as source: head=source.read(32)
     if not head: raise HTTPException(422,"Empty evidence files are not accepted.")
-    if suffix in REGISTRY_HIVE_EXTENSIONS:
+    if suffix in REGISTRY_HIVE_EXTENSIONS or not suffix and Path(filename).name.lower() in EXTENSIONLESS_REGISTRY_HIVES:
+        if not suffix:
+            suffix=".hive"
         if not head.startswith(b"regf"): raise HTTPException(415,"Registry hive files must have the Windows hive header. This check does not establish that the hive is valid or parseable.")
         return "REGISTRY_HIVE","HEADER_PRESENT_UNVERIFIED"
     if suffix in REGISTRY_EXPORT_EXTENSIONS:
@@ -85,7 +88,8 @@ async def acquire_upload(case_id: str, upload: UploadFile, uploaded_by: str, is_
     filename=Path(ntpath.basename(upload.filename or "")).name
     if not filename or filename in {".",".."}: raise HTTPException(422,"A valid filename is required.")
     suffix=Path(filename).suffix.lower()
-    if suffix not in ALLOWED_EXTENSIONS: raise HTTPException(415,f"Unsupported evidence extension. Accepted: {ACCEPTED_EXTENSIONS_TEXT}.")
+    extensionless_hive=not suffix and filename.lower() in EXTENSIONLESS_REGISTRY_HIVES
+    if suffix not in ALLOWED_EXTENSIONS and not extensionless_hive: raise HTTPException(415,f"Unsupported evidence extension. Accepted: {ACCEPTED_EXTENSIONS_TEXT}, or extensionless SYSTEM/SOFTWARE/SAM/SECURITY registry hives.")
     folder=Path(settings.storage_path)/case_id
     originals=folder/"originals"; working=folder/"working"
     originals.mkdir(parents=True,exist_ok=True); working.mkdir(parents=True,exist_ok=True)
@@ -98,7 +102,7 @@ async def acquire_upload(case_id: str, upload: UploadFile, uploaded_by: str, is_
                 size+=len(chunk)
                 if size>settings.max_upload_bytes: raise HTTPException(413,"Evidence exceeds configured upload size limit.")
                 digest.update(chunk); target.write(chunk)
-        category,validation_status=_validate_content(temp,suffix,upload.content_type)
+        category,validation_status=_validate_content(temp,suffix,upload.content_type,filename)
         sha=digest.hexdigest(); now=datetime.now(timezone.utc).isoformat(); file_id=str(uuid.uuid4())
         stored=f"{sha}{suffix}"; original=originals/stored; work=working/(file_id+suffix)
         with db_session() as db:

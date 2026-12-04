@@ -268,11 +268,6 @@ git status --short
 
 Do not stage `.env`, virtual environments, `node_modules`, SQLite runtime databases, uploaded evidence, working copies, logs, or build output. A suitable commit message is `feat: implement EvidenceARCH investigation workflow`.
 
-## Repository hygiene
-
-Commit source code, tests, documentation, demo fixtures, and dependency lockfiles. Keep `.env`, virtual environments, `node_modules`, SQLite databases, acquired evidence, working copies, logs, and build artifacts out of version control. These runtime files are covered by `.gitignore`.
-
-This repository does not currently declare an open-source license. Choose and add a license before granting reuse rights.
 
 ## Contact
 

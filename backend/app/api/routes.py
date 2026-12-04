@@ -9,12 +9,13 @@ from app.db.database import db_session
 from app.schemas.contracts import CaseCreate, CaseUpdate, CaseOut, InvestigationRequest, InvestigationResult, VerifyRequest, Claim, EvidenceRecordIn
 from app.services.acquisition import acquire_upload
 from app.services.repository import records, save_record, now
+from registry_parser import RegistryParser, RegistryParserError
 from app.integrations.adapters import DemoParser, DemoGraph, DemoInvestigator, UnconfiguredVerifier
 from app.core.security import get_current_user
 
 public_router=APIRouter(prefix="/api/v1",tags=["health"])
 router=APIRouter(prefix="/api/v1",tags=["cases","evidence","investigation"],dependencies=[Depends(get_current_user)])
-parser=DemoParser(); graph_adapter=DemoGraph(); investigator=DemoInvestigator(); verifier=UnconfiguredVerifier()
+parser=RegistryParser(); demo_parser=DemoParser(); graph_adapter=DemoGraph(); investigator=DemoInvestigator(); verifier=UnconfiguredVerifier()
 
 def case_or_404(db,case_id,user):
     row=db.execute("SELECT * FROM cases WHERE case_id=? AND investigator_id=?",(case_id,user["user_id"])).fetchone()
@@ -73,8 +74,15 @@ async def upload(case_id:str,file:UploadFile=File(...),user=Depends(get_current_
     result,duplicate=await acquire_upload(case_id,file,user["user_id"])
     result["duplicate"]=duplicate
     result["demo"]=bool(result.get("is_demo"))
-    result["processing_status"]="READY_FOR_REGISTRY_PARSER" if result["category"] in {"REGISTRY_HIVE","REGISTRY_EXPORT"} else "STORED_AS_SUPPLEMENTARY_EVIDENCE"
-    result["preservation"]="Original preserved; Registry parsing uses a working copy." if result["working_copy_path"] else "Original preserved; no Registry parsing is performed for this supplementary file."
+    if result["category"]=="REGISTRY_HIVE":
+        result["processing_status"]="READY_FOR_REGISTRY_PARSER"
+        result["preservation"]="Original preserved; Registry parsing uses a working copy."
+    elif result["category"]=="REGISTRY_EXPORT":
+        result["processing_status"]="STORED_UNPARSED_REGISTRY_EXPORT"
+        result["preservation"]="Original preserved; .reg export parsing is not implemented."
+    else:
+        result["processing_status"]="STORED_AS_SUPPLEMENTARY_EVIDENCE"
+        result["preservation"]="Original preserved; no Registry parsing is performed for this supplementary file."
     return result
 
 @router.get("/cases/{case_id}/evidence")
@@ -143,7 +151,11 @@ def parse(case_id:str,evidence_id:str,user=Depends(get_current_user)):
         f=db.execute("SELECT * FROM evidence_files WHERE evidence_id=? AND case_id=? AND is_withdrawn=0",(evidence_id,case_id)).fetchone()
         if not f: raise HTTPException(404,"Evidence file not found in this case.")
         if f["category"] not in {"REGISTRY_HIVE","REGISTRY_EXPORT"}: raise HTTPException(415,"Supplementary documents and images are not sent to the Registry parser.")
-    try: output=parser.parse(case_id=case_id,file_id=evidence_id,source_file=f["original_filename"],working_copy_path=f["working_copy_path"])
+        if f["category"]=="REGISTRY_EXPORT" and not f["is_demo"]:
+            raise HTTPException(415,".reg exports are preserved as evidence, but Registry export parsing is not implemented.")
+    active_parser=demo_parser if f["is_demo"] else parser
+    try: output=active_parser.parse(case_id=case_id,file_id=evidence_id,source_file=f["original_filename"],working_copy_path=f["working_copy_path"])
+    except RegistryParserError as exc: raise HTTPException(422,"The file is invalid or unsupported. Phase 1 parsing supports SYSTEM, SOFTWARE, and NTUSER registry hives.") from exc
     except Exception as exc: raise HTTPException(503,"Parser adapter is unavailable.") from exc
     saved=[]
     for rec in output:
@@ -151,9 +163,9 @@ def parse(case_id:str,evidence_id:str,user=Depends(get_current_user)):
             validated=EvidenceRecordIn(**{**rec,"case_id":case_id,"source_evidence_id":rec.get("source_evidence_id",evidence_id)})
             if validated.source_evidence_id!=evidence_id: raise ValueError("parser returned a different source id")
             normalized=validated.model_dump(mode="json",exclude={"source_evidence_id"})
-            rid=save_record(case_id,evidence_id,normalized); saved.append({**normalized,"evidence_id":rid,"case_id":case_id})
+            rid=save_record(case_id,evidence_id,normalized); saved.append({**normalized,"evidence_id":rid,"case_id":case_id,"source_evidence_id":validated.source_evidence_id})
         except Exception as exc: raise HTTPException(502,"Parser returned an invalid evidence record.") from exc
-    return {"case_id":case_id,"file_id":evidence_id,"records":saved,"adapter":parser.name,"is_demo":parser.name.startswith("demo")}
+    return {"case_id":case_id,"file_id":evidence_id,"records":saved,"adapter":active_parser.name,"is_demo":active_parser.name.startswith("demo")}
 
 @router.get("/cases/{case_id}/records")
 def list_records(case_id:str,user=Depends(get_current_user)):
